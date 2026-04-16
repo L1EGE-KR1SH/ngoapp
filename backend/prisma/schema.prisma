@@ -1,0 +1,392 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  NGO
+  VOLUNTEER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  PENDING_VERIFICATION
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NgoDocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NgoDocumentType {
+  REGISTRATION
+  LICENSE
+  CHARITY_REGISTRATION
+  OTHER
+}
+
+enum AvailabilityType {
+  OPEN
+  LIMITED
+  SPECIFIC_DATES
+}
+
+enum CampaignStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum CampaignApplicationStatus {
+  APPLIED
+  SELECTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum AttendanceStatus {
+  INVITED
+  ATTENDED
+  COMPLETED
+  ABSENT
+}
+
+enum AdminActionType {
+  NGO_VERIFICATION_APPROVED
+  NGO_VERIFICATION_REJECTED
+  NGO_PROFILE_UPDATED
+  OTHER
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String?
+
+  role   UserRole
+  status UserStatus @default(ACTIVE)
+
+  // Demo mode labeling (required for the initial launch data).
+  isDemoMode Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  refreshTokens RefreshToken[]
+  authAccounts  AuthAccount[]
+
+  ngoProfile       NgoProfile?
+  volunteerProfile VolunteerProfile?
+
+  adminActionLogs AdminActionLog[]
+}
+
+model AuthAccount {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  provider          String
+  providerAccountId String
+
+  createdAt DateTime @default(now())
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model RefreshToken {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Token id (jti)
+  jti String @unique
+
+  tokenHash String
+
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  isDemoMode Boolean @default(false)
+
+  @@index([userId])
+}
+
+// --- NGO verification & profile ---
+
+model NgoProfile {
+  userId String @id
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name    String
+  mission String
+
+  locationText String
+
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt DateTime?
+
+  // Basic transparency score: profile completeness + activity.
+  transparencyScore Int @default(0)
+
+  isDemoMode Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  documents  NgoDocument[]
+  focusAreas NgoFocusArea[]
+  campaigns  Campaign[]
+  certificates Certificate[]
+}
+
+model NgoDocument {
+  id        String @id @default(uuid())
+
+  ngoUserId String
+  ngo       NgoProfile @relation(fields: [ngoUserId], references: [userId], onDelete: Cascade)
+
+  type   NgoDocumentType
+  status NgoDocumentStatus @default(PENDING)
+
+  fileUrl    String
+  uploadedAt DateTime @default(now())
+
+  isDemoMode Boolean @default(false)
+
+  @@index([ngoUserId])
+}
+
+model FocusArea {
+  id   String @id @default(uuid())
+  name String @unique
+
+  isDemoMode Boolean @default(false)
+
+  ngosFocus NgoFocusArea[]
+}
+
+model NgoFocusArea {
+  ngoUserId    String
+  focusAreaId String
+
+  ngo        NgoProfile  @relation(fields: [ngoUserId], references: [userId], onDelete: Cascade)
+  focusArea  FocusArea   @relation(fields: [focusAreaId], references: [id], onDelete: Cascade)
+
+  @@id([ngoUserId, focusAreaId])
+}
+
+// --- Volunteer profile & attributes ---
+
+model VolunteerProfile {
+  userId String @id
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  bio String?
+  locationText String?
+
+  availabilityType AvailabilityType @default(OPEN)
+  availabilityStart DateTime?
+  availabilityEnd DateTime?
+
+  // MVP keeps this simple; later we will implement levels/badges.
+  impactLevel String?
+
+  isDemoMode Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  skills    UserSkill[]
+  interests UserInterest[]
+
+  applications  CampaignApplication[]
+  participations Participation[]
+  certificates Certificate[]
+}
+
+model Skill {
+  id   String @id @default(uuid())
+  name String @unique
+  isDemoMode Boolean @default(false)
+
+  requiredIn CampaignRequiredSkill[]
+  users      UserSkill[]
+}
+
+model UserSkill {
+  userId String
+  skillId String
+
+  user  VolunteerProfile @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([userId, skillId])
+}
+
+model Interest {
+  id   String @id @default(uuid())
+  name String @unique
+  isDemoMode Boolean @default(false)
+
+  users UserInterest[]
+}
+
+model UserInterest {
+  userId String
+  interestId String
+
+  user VolunteerProfile @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  interest Interest @relation(fields: [interestId], references: [id], onDelete: Cascade)
+
+  @@id([userId, interestId])
+}
+
+// --- Campaigns, applications, participation ---
+
+model Campaign {
+  id        String @id @default(uuid())
+
+  ngoUserId String
+  ngo       NgoProfile @relation(fields: [ngoUserId], references: [userId], onDelete: Cascade)
+
+  title String
+  description String
+
+  locationText String
+  durationDays Int
+  volunteersRequired Int
+
+  emergencyMode Boolean @default(false)
+  status CampaignStatus @default(DRAFT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  deletedAt DateTime?
+
+  requiredSkills CampaignRequiredSkill[]
+  applications   CampaignApplication[]
+  participations Participation[]
+  certificates   Certificate[]
+
+  isDemoMode Boolean @default(false)
+}
+
+model CampaignRequiredSkill {
+  campaignId String
+  skillId String
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  skill    Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, skillId])
+}
+
+model CampaignApplication {
+  id String @id @default(uuid())
+
+  campaignId String
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  volunteerUserId String
+  volunteer VolunteerProfile @relation(fields: [volunteerUserId], references: [userId], onDelete: Cascade)
+
+  status CampaignApplicationStatus @default(APPLIED)
+  appliedAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  isDemoMode Boolean @default(false)
+
+  @@unique([campaignId, volunteerUserId])
+  @@index([volunteerUserId])
+}
+
+model Participation {
+  id String @id @default(uuid())
+
+  campaignId String
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  volunteerUserId String
+  volunteer VolunteerProfile @relation(fields: [volunteerUserId], references: [userId], onDelete: Cascade)
+
+  attendanceStatus AttendanceStatus @default(INVITED)
+  contributionNotes String?
+  contributionAmount Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  isDemoMode Boolean @default(false)
+
+  @@unique([campaignId, volunteerUserId])
+  @@index([volunteerUserId])
+}
+
+// --- Certificates (verifiable) ---
+
+model Certificate {
+  id        String @id @default(uuid())
+
+  certificateUniqueId String @unique
+
+  volunteerUserId String
+  ngoUserId        String
+  campaignId      String
+
+  volunteer VolunteerProfile @relation(fields: [volunteerUserId], references: [userId], onDelete: Cascade)
+  ngo       NgoProfile @relation(fields: [ngoUserId], references: [userId], onDelete: Cascade)
+  campaign  Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  issuedAt DateTime @default(now())
+
+  // Hash + signature for verifiable record.
+  verifiablePayloadHash String
+  signature String
+
+  pdfUrl String
+  metadata Json?
+
+  isDemoMode Boolean @default(false)
+
+  @@index([volunteerUserId])
+}
+
+// --- Trust & safety (minimal admin audit log) ---
+
+model AdminActionLog {
+  id String @id @default(uuid())
+
+  adminUserId String
+  adminUser User @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  actionType AdminActionType
+  entityType String
+  entityId String
+  metadata Json?
+
+  createdAt DateTime @default(now())
+
+  isDemoMode Boolean @default(false)
+
+  @@index([adminUserId])
+}
+
